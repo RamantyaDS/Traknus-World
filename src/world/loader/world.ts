@@ -20,7 +20,7 @@ const adapter: LoaderWorld = {
   cut,
   fill,
   water: waterDepth,
-  collide: (p, r, y, h) => collide(p, r, y, h, 0.6, frameNo, false, 'loader'),
+  collide: (p, r, y, h, part) => collide(p, r, y, h, 0.6, frameNo, false, part === 'bucket' ? 'loader-bucket' : 'loader'),
 };
 
 let holdDir = 0;

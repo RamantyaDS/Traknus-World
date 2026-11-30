@@ -104,27 +104,27 @@ function truckBlockers(): Blocker[] {
 
 /** Trunks of the world's palms and trees in an 8 m grid (built once). */
 const CELL = 8;
-let trunks: Map<string, { x: number; z: number; r: number }[]> | null = null;
+let trunks: Map<string, { x: number; z: number; r: number; rock?: boolean }[]> | null = null;
 function trunkGrid() {
   if (trunks) return trunks;
   trunks = new Map();
   const { palms, trees } = plants();
-  const add = (x: number, z: number, r: number) => {
+  const add = (x: number, z: number, r: number, rock = false) => {
     const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
     const list = trunks!.get(k) ?? [];
-    list.push({ x, z, r });
+    list.push({ x, z, r, rock });
     trunks!.set(k, list);
   };
   for (const it of palms.flat()) add(it.x, it.z, 0.4 * it.s);
   // the scanned tree's trunk is thicker than the old ones
   for (const it of trees.flat()) add(it.x, it.z, 0.5 * it.s);
   // the big boulders
-  for (const k of solidRocks()) add(k.x, k.z, k.r);
+  for (const k of solidRocks()) add(k.x, k.z, k.r, true);
   return trunks;
 }
 
-/** Push a circle out of the trunks around it. */
-function collideTrunks(p: { x: number; z: number }, r: number) {
+/** Push a circle out of the trunks (and boulders, unless `skipRocks`) around it. */
+function collideTrunks(p: { x: number; z: number }, r: number, skipRocks = false) {
   let hit = false;
   const g = trunkGrid();
   const cx = Math.floor(p.x / CELL);
@@ -132,6 +132,7 @@ function collideTrunks(p: { x: number; z: number }, r: number) {
   for (let i = -1; i <= 1; i++)
     for (let j = -1; j <= 1; j++)
       for (const t of g.get(`${cx + i},${cz + j}`) ?? []) {
+        if (skipRocks && t.rock) continue;
         const dx = p.x - t.x;
         const dz = p.z - t.z;
         const d = Math.hypot(dx, dz);
@@ -151,9 +152,10 @@ function collideTrunks(p: { x: number; z: number }, r: number) {
  * Returns true when it touched something.
  */
 export function collide(p: { x: number; z: number }, r: number, y: number, h: number, step: number, frame: number, onFoot = false, self = '') {
-  let hit = collideTrunks(p, r);
+  // a loader's bucket shoves boulders along rather than stopping on them
+  let hit = collideTrunks(p, r, self === 'loader-bucket');
   const near = staticBlockers();
-  const others = movers.filter((m) => m.name !== self).flatMap((m) => m.boxes());
+  const others = movers.filter((m) => !self.startsWith(m.name)).flatMap((m) => m.boxes());
   // the truck is solid for everyone but itself (the truck calls this with onFoot false and no name)
   const withTruck = onFoot || self !== '';
   for (const b of withTruck ? [...blockers(frame), ...near, ...others, ...truckBlockers()] : [...blockers(frame), ...near, ...others]) {

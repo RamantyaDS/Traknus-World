@@ -102,7 +102,7 @@ function enterLoader() {
   look.dist = 20;
   look.pitch = 0.32;
   look.yaw = loader.yaw + loader.artic / 2;
-  toast('WA600: W gas · S rem/mundur · A D setir · ↑ ↓ angkat/turunkan bucket · ← → tarik/tuang bucket · Spasi rem parkir · E turun', 9000);
+  toast('WA600: W gas · S rem/mundur · A D setir · ↑ ↓ angkat/turunkan bucket · ← → tarik/tuang bucket · Spasi rem parkir · V kamera kabin · E turun', 9000);
 }
 
 function leaveLoader() {
@@ -111,7 +111,8 @@ function leaveLoader() {
     return;
   }
   loader.v = 0;
-  // down the stairway behind the left front wheel
+  look.cab = false;
+  // down the ladder behind the left front wheel
   const s = Math.sin(loader.yaw);
   const c = Math.cos(loader.yaw);
   player.x = loader.x + c * 2.8 + s * 0.6;
@@ -176,6 +177,13 @@ function Controller() {
     onKey('r', () => inTruck() && truckShift(1));
     onKey('f', () => inTruck() && truckShift(-1));
     onKey('t', () => inTruck() && truckAuto());
+    // the WA600: V the operator's seat / the follow camera
+    onKey('v', () => {
+      if (useWorld.getState().mode !== 'loader') return;
+      look.cab = !look.cab;
+      look.cabYaw = 0;
+      look.cabPitch = -0.12;
+    });
     onKey('escape', () => {
       const s = useWorld.getState();
       if (s.map || s.menu || s.missions) s.set({ map: false, menu: false, missions: false });
@@ -352,8 +360,13 @@ function FollowCam() {
     const up = () => (down = false);
     const mv = (e: PointerEvent) => {
       if (!down) return;
-      look.yaw -= e.movementX * 0.005;
-      look.pitch = Math.max(-0.25, Math.min(1.3, look.pitch + e.movementY * 0.004));
+      if (look.cab && useWorld.getState().mode === 'loader') {
+        look.cabYaw -= e.movementX * 0.004;
+        look.cabPitch = Math.max(-0.9, Math.min(0.5, look.cabPitch - e.movementY * 0.003));
+      } else {
+        look.yaw -= e.movementX * 0.005;
+        look.pitch = Math.max(-0.25, Math.min(1.3, look.pitch + e.movementY * 0.004));
+      }
       tmp.current.dragAt = performance.now();
     };
     const wheel = (e: WheelEvent) => {
@@ -376,6 +389,27 @@ function FollowCam() {
     const dt = Math.min(raw, 0.05);
     const c = tmp.current;
     const inTruck = mode === 'truck' || mode === 'loader';
+    if (mode === 'loader' && look.cab) {
+      // the operator's eyes: in the seat over the rear frame, just behind the hitch, looking past the arms
+      const s = Math.sin(loader.yaw);
+      const co = Math.cos(loader.yaw);
+      const ex = loader.x - s * 1.15;
+      const ez = loader.z - co * 1.15;
+      const ey = loader.y + 3.75 + Math.sin(loader.pitch) * 1.15;
+      const dir = loader.yaw + loader.artic * 0.35 + look.cabYaw;
+      const pt = look.cabPitch + loader.pitch;
+      if (camera.fov !== 70) {
+        camera.fov = 70;
+        camera.updateProjectionMatrix();
+      }
+      camera.position.set(ex - origin.x, ey, ez - origin.z);
+      camera.lookAt(ex + Math.sin(dir) * Math.cos(pt) * 10 - origin.x, ey + Math.sin(pt) * 10, ez + Math.cos(dir) * Math.cos(pt) * 10 - origin.z);
+      return;
+    }
+    if (camera.fov !== 55) {
+      camera.fov = 55;
+      camera.updateProjectionMatrix();
+    }
     if (mode === 'loader') {
       c.t.set(loader.x, loader.y + 3.2, loader.z);
       const heading = loader.yaw + loader.artic / 2;

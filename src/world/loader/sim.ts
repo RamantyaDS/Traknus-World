@@ -17,7 +17,7 @@ export interface LoaderWorld {
   /** Something that takes the dumped material (a truck body) at this point and height: returns the volume it took. */
   receive?(x: number, z: number, y: number, vol: number, mat: Mat): number;
   /** Push a circle out of walls and solids; true when it touched one. */
-  collide?(p: { x: number; z: number }, r: number, y: number, h: number): boolean;
+  collide?(p: { x: number; z: number }, r: number, y: number, h: number, part?: 'bucket'): boolean;
   /** Water depth over the ground. */
   water?(x: number, z: number): number;
 }
@@ -271,7 +271,7 @@ export function stepLoader(l: Loader, inp: LoaderInput, w: LoaderWorld, dt: numb
     ])
       if (w.collide(p, 1.75, l.y, 3.5)) hit = true;
     const e = frontPoint(l, 0, b.edge.y, b.edge.z);
-    if (w.collide({ x: e.x, z: e.z }, 1.6, e.y - 0.5, 1.8)) hit = true;
+    if (w.collide({ x: e.x, z: e.z }, 1.6, e.y - 0.5, 1.8, 'bucket')) hit = true;
     if (hit) {
       l.x = ox;
       l.z = oz;

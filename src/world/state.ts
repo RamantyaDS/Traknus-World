@@ -18,7 +18,7 @@ export const truck = { x: TRUCK_SPAWN.x, y: 0, z: TRUCK_SPAWN.z, yaw: TRUCK_SPAW
 export const origin = { x: 0, z: 0 };
 
 /** Camera look offsets for walking and the truck (mouse drag, wheel). */
-export const look = { yaw: 0, pitch: 0.28, dist: 5.5 };
+export const look = { yaw: 0, pitch: 0.28, dist: 5.5, /** in the WA600's seat, and where the operator looks (from straight ahead) */ cab: false, cabYaw: 0, cabPitch: -0.12 };
 
 export interface MissionState {
   id: string;

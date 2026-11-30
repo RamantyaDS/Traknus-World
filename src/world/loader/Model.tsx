@@ -9,7 +9,7 @@ import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { KitMesh, type Kit } from '@forklift/scene/truckKit';
 import { daylight } from '../Sky';
-import { useWorld } from '../state';
+import { look, useWorld } from '../state';
 import { Mat } from '../ground/base';
 import { WA600 } from './spec';
 import { capacity, bucketGeometry, type Loader } from './sim';
@@ -52,6 +52,31 @@ function decal(text: string, w: number, h: number, color = '#1b1b1b', font = 'bo
   return new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 });
 }
 
+/** The hood's side decal: WA600 in black italics, three blue stripes running back from it. */
+function stripeDecal() {
+  const c = document.createElement('canvas');
+  c.width = 1024;
+  c.height = 216;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#1b1b1b';
+  g.font = 'italic bold 150px Arial';
+  g.textBaseline = 'middle';
+  g.fillText('WA600', 20, 112);
+  g.fillStyle = '#1d3f94';
+  for (let i = 0; i < 3; i++) {
+    g.beginPath();
+    g.moveTo(520 + i * 12, 40 + i * 52);
+    g.lineTo(1010, 40 + i * 52);
+    g.lineTo(1000, 76 + i * 52);
+    g.lineTo(508 + i * 12, 76 + i * 52);
+    g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ map: t, transparent: true, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: -2 });
+}
+
 /** The 35/65-33 tyre and its rim, one geometry per material, centred, axle along x. */
 function wheelParts() {
   const R = WA600.tyreR;
@@ -70,12 +95,14 @@ function wheelParts() {
   const tyre = new THREE.LatheGeometry(prof.map(([r, y]) => new THREE.Vector2(r, y)), 40).rotateZ(Math.PI / 2);
   // a rock tread (L-4): heavy lugs from each shoulder, staggered, a solid centre band
   const lugs: THREE.BufferGeometry[] = [];
-  const n = 26;
+  const n = 22;
   for (let i = 0; i < n; i++) {
     for (const s of [-1, 1]) {
       const a = ((i + (s > 0 ? 0.5 : 0)) / n) * Math.PI * 2;
-      const g = new THREE.BoxGeometry(0.4, 0.06, 0.2).rotateY(s * 0.35).translate(s * 0.22, R + 0.025, 0);
+      const g = new THREE.BoxGeometry(0.46, 0.09, 0.24).rotateY(s * 0.5).translate(s * 0.2, R + 0.04, 0);
       lugs.push(g.rotateX(a));
+      // the lug runs on down the shoulder
+      lugs.push(new THREE.BoxGeometry(0.09, 0.2, 0.22).translate(s * (W / 2 - 0.08), R - 0.07, 0).rotateX(a));
     }
   }
   const rim: THREE.BufferGeometry[] = [
@@ -85,9 +112,10 @@ function wheelParts() {
     new THREE.CylinderGeometry(0.72, 0.72, 0.05, 28).rotateZ(Math.PI / 2).translate(W / 2 - 0.1, 0, 0),
   ];
   const nuts: THREE.BufferGeometry[] = [];
-  for (let i = 0; i < 12; i++) {
-    const a = (i / 12) * Math.PI * 2;
-    nuts.push(new THREE.CylinderGeometry(0.03, 0.03, 0.06, 6).rotateZ(Math.PI / 2).translate(W / 2 - 0.05, Math.cos(a) * 0.32, Math.sin(a) * 0.32));
+  for (let i = 0; i < 24; i++) {
+    const a = (i / 24) * Math.PI * 2;
+    nuts.push(new THREE.CylinderGeometry(0.028, 0.028, 0.06, 6).rotateZ(Math.PI / 2).translate(W / 2 - 0.05, Math.cos(a) * 0.33, Math.sin(a) * 0.33));
+    if (i % 2 === 0) nuts.push(new THREE.CylinderGeometry(0.022, 0.022, 0.05, 6).rotateZ(Math.PI / 2).translate(W / 2 - 0.09, Math.cos(a) * 0.62, Math.sin(a) * 0.62));
   }
   return { tyre, lugs, rim, nuts };
 }
@@ -114,12 +142,12 @@ function rail(k: Kit, pts: V3[], h = 1.0) {
     const a = new THREE.Vector3(...pts[i - 1]);
     const b = new THREE.Vector3(...pts[i]);
     const top = (p: THREE.Vector3) => [p.x, p.y + h, p.z] as V3;
-    k.tube(LM.yellow, [top(a), top(a.clone().lerp(b, 0.5)), top(b)], 0.025, 6);
-    k.tube(LM.yellow, [[a.x, a.y + h * 0.5, a.z], [(a.x + b.x) / 2, a.y + h * 0.5, (a.z + b.z) / 2], [b.x, b.y + h * 0.5, b.z]], 0.018, 6);
+    k.tube(LM.black, [top(a), top(a.clone().lerp(b, 0.5)), top(b)], 0.025, 6);
+    k.tube(LM.black, [[a.x, a.y + h * 0.5, a.z], [(a.x + b.x) / 2, a.y + h * 0.5, (a.z + b.z) / 2], [b.x, b.y + h * 0.5, b.z]], 0.018, 6);
     const n = Math.max(1, Math.round(a.distanceTo(b) / 1.1));
     for (let j = 0; j <= n; j++) {
       const p = a.clone().lerp(b, j / n);
-      k.cyl(LM.yellow, 0.022, h, [p.x, p.y + h / 2, p.z], 'y', 6);
+      k.cyl(LM.black, 0.022, h, [p.x, p.y + h / 2, p.z], 'y', 6);
     }
   }
 }
@@ -158,9 +186,12 @@ function buildRear(k: Kit, cabDecal: THREE.Material, sideDecal: THREE.Material) 
   }
   k.box(LM.dark, [0.4, 0.3, 0.3], [0, 0.75, hood1 - 0.45]);
   // exhaust stacks and the pre-cleaner on the hood, the air intake
-  for (const x of [0.55, 0.85]) k.cyl(LM.dark, 0.11, 0.85, [x, 3.95, -2.75], 'y', 12);
-  k.cyl(LM.dark, 0.17, 0.4, [-0.6, 3.75, -2.8], 'y', 14);
-  k.cyl(LM.black, 0.2, 0.08, [-0.6, 3.98, -2.8], 'y', 14);
+  for (const x of [-0.55, -0.85]) {
+    k.cyl(LM.dark, 0.11, 1.15, [x, 4.05, -2.7], 'y', 12);
+    k.cyl(LM.dark, 0.11, 0.3, [x, 4.68, -2.62], 'z', 12);
+  }
+  k.cyl(LM.dark, 0.17, 0.45, [0.65, 3.8, -4.2], 'y', 14);
+  k.cyl(LM.black, 0.22, 0.1, [0.65, 4.05, -4.2], 'y', 14);
   // the cab platform (walkway) round the cab and along the hood, with handrails
   k.box(LM.dark, [3.4, 0.08, 2.6], [0, 2.15, -1.1]);
   for (const s of [-1, 1]) k.box(LM.dark, [0.55, 0.06, 3.0], [s * 1.45, 2.15, -3.3]);
@@ -168,25 +199,24 @@ function buildRear(k: Kit, cabDecal: THREE.Material, sideDecal: THREE.Material) 
   rail(k, [[1.7, 2.15, -0.6], [1.7, 2.15, -4.6], [1.2, 2.15, -4.9]]);
   rail(k, [[-1.7, 2.15, -0.05], [0.9, 2.15, -0.05]]);
   // the stairway down the left side behind the front wheel: stringers and treads
-  for (const x of [1.45, 1.95]) k.box(LM.dark, [0.06, 0.14, 2.3], [x, 1.2, 0.3], [0.91, 0, 0]);
-  for (let i = 0; i < 6; i++) {
-    const y = 0.4 + i * 0.32;
-    k.box(LM.dark, [0.5, 0.04, 0.24], [1.7, y, 1.0 - (y - 0.3) * (1.4 / 1.8)]);
-  }
-  rail(k, [[1.95, 0.4, 0.95], [1.95, 2.15, -0.4]], 0.9);
+  for (const z of [0.3, 0.8]) k.box(LM.black, [0.07, 2.0, 0.07], [1.72, 1.15, z]);
+  for (let i = 0; i < 6; i++) k.box(LM.black, [0.05, 0.04, 0.5], [1.72, 0.35 + i * 0.32, 0.55]);
+  for (const z of [0.3, 0.8]) k.tube(LM.black, [[1.72, 2.15, z], [1.72, 2.9, z - 0.1], [1.7, 3.1, z - 0.3]], 0.025, 6);
   // the cab: ROPS posts, roof, glass all round, door on the left, wipers, mirrors and work lamps
   const c0 = -0.25;
   const c1 = -2.15;
   const cy = 2.2;
   const ch = WA600.cabH - 0.12 - cy;
-  for (const x of [-0.95, 0.95]) for (const z of [c0, c1]) k.box(LM.yellow, [0.1, ch, 0.1], [x, cy + ch / 2, z]);
+  for (const x of [-0.95, 0.95]) for (const z of [c0, c1]) k.box(LM.black, [0.11, ch, 0.11], [x, cy + ch / 2, z]);
   k.box(LM.yellow, [2.05, 0.14, 2.05], [0, WA600.cabH - 0.07, (c0 + c1) / 2], [0, 0, 0], 0.04);
   k.box(LM.yellow, [2.05, 0.5, 2.05], [0, cy + 0.25, (c0 + c1) / 2]);
   k.box(LM.glass, [1.85, ch - 0.6, 0.02], [0, cy + 0.5 + (ch - 0.6) / 2, c0 + 0.03]);
   k.box(LM.glass, [1.85, ch - 0.6, 0.02], [0, cy + 0.5 + (ch - 0.6) / 2, c1 - 0.03]);
   for (const s of [-1, 1]) k.box(LM.glass, [0.02, ch - 0.6, 1.8], [s * 0.98, cy + 0.5 + (ch - 0.6) / 2, (c0 + c1) / 2]);
-  k.box(LM.yellow, [0.04, ch - 0.55, 0.06], [0.99, cy + 0.5 + (ch - 0.55) / 2, -1.1]);
-  k.box(LM.black, [0.03, 0.9, 0.03], [0.2, cy + 1.2, c0 + 0.06], [0, 0, 0.6]);
+  k.box(LM.black, [0.05, ch - 0.55, 0.07], [0.99, cy + 0.5 + (ch - 0.55) / 2, -1.1]);
+  k.box(LM.black, [2.0, 0.08, 2.0], [0, cy + 0.5, (c0 + c1) / 2]);
+  // the wiper, parked along the bottom of the windscreen
+  k.box(LM.black, [0.03, 0.9, 0.03], [0.1, cy + 0.62, c0 + 0.06], [0, 0, 1.47]);
   for (const s of [-1, 1]) {
     k.box(LM.black, [0.04, 0.04, 0.5], [s * 1.25, WA600.cabH - 0.4, c0 + 0.2], [0, s * 0.4, 0]);
     k.box(LM.black, [0.05, 0.32, 0.22], [s * 1.45, WA600.cabH - 0.45, c0 + 0.4]);
@@ -199,8 +229,9 @@ function buildRear(k: Kit, cabDecal: THREE.Material, sideDecal: THREE.Material) 
   k.box(LM.black, [0.6, 0.8, 0.12], [0, cy + 1.2, -1.75]);
   k.box(LM.dark, [0.25, 0.55, 0.5], [-0.45, cy + 0.75, -1.2]);
   k.add(cabDecal, new THREE.PlaneGeometry(0.95, 0.24), [-1.181, 2.95, -3.25], [0, -Math.PI / 2, 0]);
-  k.add(sideDecal, new THREE.PlaneGeometry(1.1, 0.34), [1.181, 2.95, -3.25], [0, Math.PI / 2, 0]);
-  k.add(sideDecal, new THREE.PlaneGeometry(1.1, 0.34), [-1.181, 2.95, -4.1], [0, -Math.PI / 2, 0]);
+  k.add(sideDecal, new THREE.PlaneGeometry(1.9, 0.4), [1.181, 3.05, -3.4], [0, Math.PI / 2, 0]);
+  k.add(sideDecal, new THREE.PlaneGeometry(1.9, 0.4), [-1.181, 3.05, -3.4], [0, -Math.PI / 2, 0]);
+  for (const sd of [-1, 1]) for (let i = 0; i < 10; i++) k.box(LM.grille, [0.03, 0.05, 0.5], [sd * 1.15, 2.2 + i * 0.1, -4.75]);
 }
 
 /** The front frame: z forward from the front axle, y up from the ground. */
@@ -221,8 +252,9 @@ function buildFront(k: Kit) {
   k.cyl(LM.steel, 0.12, 1.85, [0, WA600.pivot.y, WA600.pivot.z], 'x', 14);
   // front fenders (on the front frame, they turn with it), lamps on the tower, the frame's nose
   for (const s of [-1, 1]) {
-    k.box(LM.black, [0.98, 0.06, 1.5], [s * 1.33, 2.17, -0.25], [0, 0, 0], 0.02);
-    k.box(LM.black, [0.98, 0.06, 0.6], [s * 1.33, 1.95, 0.75], [-0.6, 0, 0]);
+    k.box(LM.yellow, [1.0, 0.07, 1.2], [s * 1.33, 2.2, -0.3], [0, 0, 0], 0.02);
+    k.box(LM.yellow, [1.0, 0.07, 0.7], [s * 1.33, 2.02, 0.55], [-0.5, 0, 0]);
+    k.box(LM.yellow, [1.0, 0.07, 0.5], [s * 1.33, 1.95, -1.1], [0.6, 0, 0]);
     k.box(LM.lamp, [0.26, 0.18, 0.1], [s * 0.6, 3.1, 0.55]);
   }
   k.box(LM.dark, [1.0, 0.6, 0.7], [0, 1.0, 1.1]);
@@ -262,12 +294,16 @@ function buildBucket(k: Kit) {
   }
   // wear liner and the cutting edge, teeth and bolt-on segments between them
   k.box(LM.wear, [W - 0.12, 0.05, 0.35], [0, B.edge.y + 0.02, B.edge.z - 0.2], [0.05, 0, 0]);
-  for (let i = 0; i < 7; i++) {
-    const x = -W / 2 + 0.3 + (i * (W - 0.6)) / 6;
-    k.box(LM.wear, [0.13, 0.1, 0.42], [x, B.edge.y - 0.01, B.edge.z + 0.15]);
-    k.box(LM.wear, [0.1, 0.05, 0.16], [x, B.edge.y - 0.02, B.edge.z + 0.4]);
-    if (i < 6) k.box(LM.wear, [(W - 0.6) / 6 - 0.16, 0.06, 0.18], [x + (W - 0.6) / 12, B.edge.y, B.edge.z + 0.06]);
+  for (let i = 0; i < 11; i++) {
+    const x = -W / 2 + 0.22 + (i * (W - 0.44)) / 10;
+    k.box(LM.yellow, [0.14, 0.11, 0.36], [x, B.edge.y - 0.01, B.edge.z + 0.12]);
+    k.box(LM.wear, [0.11, 0.07, 0.2], [x, B.edge.y - 0.015, B.edge.z + 0.38]);
+    if (i < 10) k.box(LM.wear, [(W - 0.44) / 10 - 0.16, 0.06, 0.16], [x + (W - 0.44) / 20, B.edge.y, B.edge.z + 0.05]);
   }
+  for (const x of [-W / 3, 0, W / 3]) k.box(LM.wear, [0.5, 0.03, 1.2], [x, B.edge.y - 0.02 + 0.04, 1.0], [0.04, 0, 0]);
+  // spill guard: bars across over the back and their uprights
+  for (let i = 0; i < 3; i++) k.cyl(LM.yellow, 0.035, W - 0.2, [0, B.back.y + 0.12 + i * 0.13, 0.35 - i * 0.12], 'x', 8);
+  for (let i = 0; i < 7; i++) k.box(LM.yellow, [0.05, 0.42, 0.06], [-W / 2 + 0.3 + (i * (W - 0.6)) / 6, B.back.y + 0.25, 0.25], [0.3, 0, 0]);
   // hinge bosses and the link boss on the back
   for (const x of [-0.85, 0.85]) {
     k.box(LM.yellow, [0.18, 0.5, 0.55], [x, 0.05, -0.12]);
@@ -303,7 +339,7 @@ export function LoaderModel({ l }: { l: Loader }) {
   const wheels = useRef<THREE.Group[]>([]);
   const rams = useRef<{ b: THREE.Mesh; r: THREE.Mesh }[]>([]);
   const decals = useMemo(
-    () => ({ cab: decal('KOMATSU', 0.95, 0.24, '#1b1b1b'), side: decal('WA600', 1.1, 0.34, '#1b1b1b', 'italic bold 150px Arial'), arm: decal('KOMATSU', 2.2, 0.36, '#1b1b1b') }),
+    () => ({ cab: decal('KOMATSU', 0.95, 0.24, '#1b1b1b'), side: stripeDecal(), arm: decal('KOMATSU', 2.2, 0.36, '#1d3f94', 'bold 150px Arial') }),
     [],
   );
   const heapMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#7d5a3a', roughness: 1 }), []);
@@ -357,6 +393,8 @@ export function LoaderModel({ l }: { l: Loader }) {
     // work lamps at night
     const dark = daylight(useWorld.getState().time) < 0.35;
     LM.lamp.emissiveIntensity = dark ? 2.5 : 0.2;
+    // from the seat the glass is clear; from outside it is tinted
+    LM.glass.opacity = look.cab ? 0.1 : 0.55;
   });
   const reg = (i: number) => (o: THREE.Group | null) => {
     if (o) wheels.current[i] = o;

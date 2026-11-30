@@ -486,7 +486,7 @@ function LoaderDash() {
         {l.dig > 0.05 ? ' · menggali' : ''}
       </span>
       {(l.msg || l.tip > 0.85) && <span className="warn">{l.msg || 'Hampir terguling!'}</span>}
-      <span className="dim small">W gas · S rem (tahan saat berhenti: mundur) · A D setir · ↑ ↓ boom · ← tarik bucket · → tuang · Spasi rem parkir · E turun</span>
+      <span className="dim small">W gas · S rem (tahan saat berhenti: mundur) · A D setir · ↑ ↓ boom · ← tarik bucket · → tuang · Spasi rem parkir · V kamera kabin · E turun</span>
     </div>
   );
 }
