@@ -9,7 +9,7 @@ import { SITE_TREES } from '@crane/scene/siteTrees';
 import { crownGeometry, palmMaterials, palmTrunkH } from '@tractor/scene/palmKit';
 import { EDGE_TREES } from '@excavator/scene/edgeTrees';
 import { shape } from '@excavator/sim/site';
-import { MAT_OF, TREE_LAYOUT, TREE_TINT, treeParts } from '@excavator/scene/treeKit';
+import { MAT_OF, TREE_LAYOUT, treeParts } from '@excavator/scene/treeKit';
 import { BRIDGES, MAP, ROADS, VILLAGE, ZONES, type Bridge, type RoadKind } from './map';
 import { COLS, Mat, ROWS, STEP, base, baseH, coastZ, gx, gz, noise, roadEdge, waterAt, zoneDist } from './ground/base';
 import { initGround } from './ground/init';
@@ -19,6 +19,8 @@ import { loadGroundTextures, setWeights, terrainMaterial } from './groundMat';
 export { hole };
 import { Grass, groundMaps } from './Grass';
 import { Water } from './Water';
+import { Rocks } from './Rocks';
+import { useTreeCards } from './TreeImpostors';
 import { canvasTexture } from './util';
 
 /** The dig site's own ground height (its trees stand on it). */
@@ -507,12 +509,9 @@ function Trees() {
     );
   });
   trees.forEach((list) => {
-    meshes.push(
-      ...(['trunk', 'canopy', 'core', 'shade'] as const).map((part) =>
-        // eslint-disable-next-line react-hooks/rules-of-hooks
-        useInstances(list, geos[part], mats[MAT_OF[part]], (m, it) => TREE_LAYOUT[part](m, it), TREE_TINT[part]),
-      ),
-    );
+    // the scanned tree as a camera-facing card, and the soft shade under it
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    meshes.push(useTreeCards(list));
   });
   return (
     <>
@@ -535,6 +534,7 @@ export function Land() {
       <Water />
       <Roads />
       <Props />
+      <Rocks />
       <Trees />
       <Grass />
     </>

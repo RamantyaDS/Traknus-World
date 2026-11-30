@@ -6,6 +6,7 @@ import { useWorld } from './state';
 import { houses, plants } from './Land';
 import { terrainH, waterAt } from './terrain';
 import { baseH } from './ground/base';
+import { solidRocks } from './ground/scatter';
 
 /** Spans of a bridge (as many as the drawing has). */
 const spansOf = (len: number) => Math.max(3, Math.round(len / 25));
@@ -103,12 +104,17 @@ function trunkGrid() {
   if (trunks) return trunks;
   trunks = new Map();
   const { palms, trees } = plants();
-  for (const it of [...palms.flat(), ...trees.flat()]) {
-    const k = `${Math.floor(it.x / CELL)},${Math.floor(it.z / CELL)}`;
-    const list = trunks.get(k) ?? [];
-    list.push({ x: it.x, z: it.z, r: 0.4 * it.s });
-    trunks.set(k, list);
-  }
+  const add = (x: number, z: number, r: number) => {
+    const k = `${Math.floor(x / CELL)},${Math.floor(z / CELL)}`;
+    const list = trunks!.get(k) ?? [];
+    list.push({ x, z, r });
+    trunks!.set(k, list);
+  };
+  for (const it of palms.flat()) add(it.x, it.z, 0.4 * it.s);
+  // the scanned tree's trunk is thicker than the old ones
+  for (const it of trees.flat()) add(it.x, it.z, 0.5 * it.s);
+  // the big boulders
+  for (const k of solidRocks()) add(k.x, k.z, k.r);
   return trunks;
 }
 

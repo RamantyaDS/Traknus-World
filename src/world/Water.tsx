@@ -51,7 +51,8 @@ function riverGeometry() {
       const b = pos.length / 3;
       pos.push(x - dz * half, r.level, z + dx * half, x + dz * half, r.level, z - dx * half);
       uv.push(0, along / 30, half / 15, along / 30);
-      if (b > 0) idx.push(b - 2, b - 1, b, b - 1, b + 1, b);
+      // wound to face up
+      if (b > 0) idx.push(b - 2, b, b - 1, b - 1, b, b + 1);
       along += len / n;
     }
   }
