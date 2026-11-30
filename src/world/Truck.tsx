@@ -5,13 +5,15 @@ import { useFrame } from '@react-three/fiber';
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { axis, held } from './input';
-import { TRUCK_BOXES, collide, groundH } from './physics';
+import { TRUCK_BOXES, collide, deckAt, groundH, waterDepth } from './physics';
+import { MATS, rut, surfaceAt } from './ground/edits';
+import { Mat } from './ground/base';
 import { daylight } from './Sky';
 import type { ZoneModule } from '../zones/types';
-import { ROAD_HALF, ZONES, ZONE_LIST, distToZone, inRect, type ZoneId } from './map';
+import { ZONES, ZONE_LIST, distToZone, inRect, type ZoneId } from './map';
 import { newDrive, requestShift, selectDirection, stepDrive } from './drivetrain';
 import { toast, truck, useWorld } from './state';
-import { SEA_Y, roadDist } from './terrain';
+import { SEA_Y } from './terrain';
 import { KitMesh, TM, TRAKNUS, TruckWheel, buildCab, buildChassis, buildFlatbed } from '@forklift/scene/truckKit';
 
 const WB = 4.6; // wheelbase, m
@@ -20,11 +22,27 @@ const WB = 4.6; // wheelbase, m
 const drive = newDrive();
 let holdDir = 0;
 
-/** Tyre grip: asphalt road, a zone's paved or packed ground, or loose ground. */
-function gripAt(x: number, z: number) {
-  if (roadDist(x, z) < ROAD_HALF) return 0.8;
-  return ZONE_LIST.some((d) => inRect(d, x, z)) ? 0.72 : 0.5;
+/** Under the tyres: grip, and the extra rolling resistance of soft ground (a zone's yard is paved or packed). */
+function groundUnder(x: number, z: number) {
+  if (ZONE_LIST.some((d) => inRect(d, x, z))) return { grip: 0.72, soft: 0 };
+  if (deckAt(x, z) > -Infinity) return { grip: 0.8, soft: 0 };
+  const s = surfaceAt(x, z);
+  const m = MATS[s.mat];
+  const rain = useWorld.getState().rain ? 0.6 : 0;
+  // rain soaks soil and sand (mud is wet anyway): more slippery and it drags more
+  const soaked = s.mat === Mat.Mud ? 0 : Math.max(s.wet, m.soft > 0.1 ? rain : 0);
+  return { grip: m.grip * (1 - 0.25 * soaked), soft: m.roll * (1 - 0.5 * s.comp) * (1 + soaked) + (waterDepth(x, z) > 0.2 ? 0.03 : 0) };
 }
+
+/** Where the tyres touch (truck frame: x across, z forward from the centre). */
+const CONTACTS: [number, number][] = [
+  [1.03, 3.3],
+  [-1.03, 3.3],
+  [0.93, -1.6],
+  [-0.93, -1.6],
+  [0.93, -3.0],
+  [-0.93, -3.0],
+];
 
 /** Manual shift request (R up, F down) and the automatic / manual switch (T). */
 export function truckShift(dir: 1 | -1) {
@@ -119,7 +137,8 @@ export function stepTruck(dt: number, frame: number, driving: boolean) {
     }
   } else holdDir = 0;
   drive.v = t.v;
-  stepDrive(drive, { throttle, brake: brakeIn, hand, loaded: t.cargo, pitch: t.pitch, grip: gripAt(t.x, t.z) }, dt);
+  const under = groundUnder(t.x, t.z);
+  stepDrive(drive, { throttle, brake: brakeIn, hand, loaded: t.cargo, pitch: t.pitch, grip: under.grip, soft: under.soft }, dt);
   t.v = drive.v;
   t.gear = drive.gear;
   t.rpm = driving ? drive.rpm : 0;
@@ -144,7 +163,8 @@ export function stepTruck(dt: number, frame: number, driving: boolean) {
     const p = { x: t.x + fx * k, z: t.z + fz * k };
     if (collide(p, HALF.x, t.y, 3, 0.35, frame)) hit = true;
   }
-  if (hit || groundH(t.x, t.z) < SEA_Y + 0.3) {
+  // the truck wades through a ford (about a metre), not deeper water
+  if (hit || groundH(t.x, t.z) < SEA_Y + 0.3 || waterDepth(t.x + fx * 4, t.z + fz * 4) > 1.1 || waterDepth(t.x - fx * 4, t.z - fz * 4) > 1.1) {
     t.x = ox;
     t.z = oz;
     t.v *= -0.15;
@@ -158,6 +178,13 @@ export function stepTruck(dt: number, frame: number, driving: boolean) {
   t.pitch = Math.atan2(hf - hr, 6);
   t.roll = Math.atan2(hl - hrt, 2.2);
   t.wheel += (t.v / 0.52) * dt;
+  // the tyres press ruts into soft ground (each wheel carries a sixth of the weight)
+  const pass = Math.min(1, (Math.abs(t.v) * dt) / 0.9);
+  if (pass > 0.002) {
+    const load = (t.cargo ? 27.3 : 12.5) / 6;
+    const wet = useWorld.getState().rain ? 0.6 : 0;
+    for (const [cx, cz] of CONTACTS) rut(t.x + fz * cx + fx * cz, t.z - fx * cx + fz * cz, 0.45, load, wet, pass);
+  }
 }
 
 /** The genset on the deck (the forklift simulator's model), fetched when first needed. */

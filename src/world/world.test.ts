@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { ROADS, ROAD_HALF, ZONE_LIST, distToZone } from './map';
+import { BRIDGES, FORD, ROADS, ZONES, ZONE_LIST, distToZone } from './map';
 import { MISSIONS } from './missions';
-import { SEA_Y, roadDist, terrainH } from './terrain';
+import { SEA_Y, riverAt, roadAt, terrainH, waterAt } from './terrain';
 
 describe('map', () => {
   it('keeps zones far enough apart that only one is loaded at a time', () => {
@@ -24,9 +24,9 @@ describe('map', () => {
 
   it('ends every road at a zone or on another road', () => {
     for (const r of ROADS) {
-      const [x, z] = r[r.length - 1];
+      const [x, z] = r.pts[r.pts.length - 1];
       const zone = Math.min(...ZONE_LIST.map((d) => distToZone(d, x, z)));
-      const junction = ROADS.some((o) => o !== r && o.some(([ox, oz]) => Math.hypot(ox - x, oz - z) < 1));
+      const junction = ROADS.some((o) => o !== r && o.pts.some(([ox, oz]) => Math.hypot(ox - x, oz - z) < 1));
       expect(zone < 25 || junction, `road ending at ${x}, ${z}`).toBe(true);
     }
   });
@@ -42,19 +42,45 @@ describe('map', () => {
 });
 
 describe('terrain', () => {
-  it('is flat on the roads', () => {
+  it('keeps the roads on an even grade, above the water except on bridges and the ford', () => {
     for (const r of ROADS)
-      for (let i = 1; i < r.length; i++) {
-        const x = (r[i - 1][0] + r[i][0]) / 2;
-        const z = (r[i - 1][1] + r[i][1]) / 2;
-        expect(roadDist(x, z)).toBeLessThan(ROAD_HALF);
-        expect(Math.abs(terrainH(x, z))).toBeLessThan(0.3);
-      }
+      for (let i = 1; i < r.pts.length; i++)
+        for (let f = 0.1; f < 1; f += 0.2) {
+          const x = r.pts[i - 1][0] + (r.pts[i][0] - r.pts[i - 1][0]) * f;
+          const z = r.pts[i - 1][1] + (r.pts[i][1] - r.pts[i - 1][1]) * f;
+          expect(roadAt(x, z).d).toBeLessThan(0.5);
+          const onBridge = BRIDGES.some((b) => Math.hypot(b.a[0] - x, b.a[1] - z) + Math.hypot(b.b[0] - x, b.b[1] - z) < Math.hypot(b.a[0] - b.b[0], b.a[1] - b.b[1]) + 2);
+          const ford = Math.hypot(x - FORD.x, z - FORD.z) < 60;
+          if (onBridge || ford) continue;
+          const h = terrainH(x, z);
+          // level across: the road's two edges at the same height
+          expect(Math.abs(terrainH(x + 3, z) - h), `${x}, ${z}`).toBeLessThan(0.6);
+          expect(h, `road at ${x}, ${z} under water`).toBeGreaterThan(waterAt(x, z) + 0.2);
+        }
   });
 
-  it('has sea south of the port', () => {
-    expect(terrainH(0, -80)).toBeLessThan(SEA_Y);
-    expect(terrainH(600, -120)).toBeLessThan(SEA_Y);
+  it('has the sea south of the port and flat pads under the zones', () => {
+    expect(terrainH(ZONES.port.x, ZONES.port.z - 80)).toBeLessThan(SEA_Y);
+    for (const d of ZONE_LIST) {
+      if (d.id === 'excavator' || d.id === 'tractor') continue;
+      const x = d.x + d.rect[0] - 2;
+      const z = d.z + (d.rect[1] + d.rect[3]) / 2;
+      expect(Math.abs(terrainH(x, z)), d.id).toBeLessThan(0.5);
+    }
+  });
+
+  it('runs the river downhill to the sea', () => {
+    let last = Infinity;
+    for (const z of [1800, 1000, 500, 0, -500, -1000, -1500]) {
+      // the water level where the river crosses this line
+      let best = { d: Infinity, level: 0 };
+      for (let x = -2000; x < 2000; x += 4) {
+        const r = riverAt(x, z);
+        if (r.d < best.d) best = r;
+      }
+      expect(best.level).toBeLessThan(last);
+      last = best.level;
+    }
   });
 });
 

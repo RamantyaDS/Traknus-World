@@ -1,10 +1,51 @@
 // Ground height and walls for the operator and the truck, in world coordinates.
 import { loaded } from '../zones';
 import type { Blocker } from '../zones/types';
-import { ZONES, ZONE_LIST, inRect } from './map';
+import { BRIDGES, ZONES, ZONE_LIST, inRect } from './map';
 import { useWorld } from './state';
-import { plants } from './Land';
-import { terrainH } from './terrain';
+import { houses, plants } from './Land';
+import { terrainH, waterAt } from './terrain';
+import { baseH } from './ground/base';
+
+/** Spans of a bridge (as many as the drawing has). */
+const spansOf = (len: number) => Math.max(3, Math.round(len / 25));
+
+/** The deck of a bridge at a world point: its height, or −Infinity off the bridges (or over a fallen span). */
+export function deckAt(x: number, z: number) {
+  for (const b of BRIDGES) {
+    const dx = b.b[0] - b.a[0];
+    const dz = b.b[1] - b.a[1];
+    const len = Math.hypot(dx, dz);
+    const t = ((x - b.a[0]) * dx + (z - b.a[1]) * dz) / (len * len);
+    if (t < 0 || t > 1) continue;
+    const side = Math.abs((x - b.a[0]) * dz - (z - b.a[1]) * dx) / len;
+    if (side > b.half) continue;
+    const n = spansOf(len);
+    if (b.fallen && t > 1 / n && t < 1 - 1 / n) return -Infinity;
+    return baseH(b.a[0], b.a[1]) + (baseH(b.b[0], b.b[1]) - baseH(b.a[0], b.a[1])) * t;
+  }
+  return -Infinity;
+}
+
+/** How deep the water stands over the ground here (0 on dry ground). */
+export const waterDepth = (x: number, z: number) => Math.max(0, waterAt(x, z) - groundH(x, z));
+
+/** The houses and the bridges' railings as solid boxes (built once). */
+let statics: Blocker[] | null = null;
+function staticBlockers() {
+  if (statics) return statics;
+  statics = houses().map((o) => ({ x: o.x, z: o.z, hx: o.w / 2, hz: o.d / 2, yaw: o.yaw, y0: o.y - 1, y1: o.y + o.h + 1.5 }));
+  for (const b of BRIDGES) {
+    const dx = b.b[0] - b.a[0];
+    const dz = b.b[1] - b.a[1];
+    const len = Math.hypot(dx, dz);
+    const yaw = Math.atan2(dx, dz);
+    const y = Math.min(baseH(b.a[0], b.a[1]), baseH(b.b[0], b.b[1]));
+    for (const s of [-1, 1])
+      statics.push({ x: (b.a[0] + b.b[0]) / 2 + Math.cos(yaw) * s * b.half, z: (b.a[1] + b.b[1]) / 2 - Math.sin(yaw) * s * b.half, hx: 0.2, hz: len / 2 - 1, yaw, y0: y - 1, y1: y + 3 });
+  }
+  return statics;
+}
 import { truck } from './state';
 
 /** Ground height at a world point: the mounted zone's own ground on its footprint, the world terrain elsewhere. */
@@ -16,7 +57,7 @@ export function groundH(wx: number, wz: number) {
     if (m && inRect(d, wx, wz)) return m.groundAt ? m.groundAt(wx - d.x, wz - d.z) : 0;
   }
   for (const d of ZONE_LIST) if (inRect(d, wx, wz)) return 0;
-  return terrainH(wx, wz);
+  return Math.max(terrainH(wx, wz), deckAt(wx, wz));
 }
 
 let cache: { t: number; list: Blocker[] } = { t: -1, list: [] };
@@ -100,7 +141,8 @@ function collideTrunks(p: { x: number; z: number }, r: number) {
  */
 export function collide(p: { x: number; z: number }, r: number, y: number, h: number, step: number, frame: number, onFoot = false) {
   let hit = collideTrunks(p, r);
-  for (const b of onFoot ? [...blockers(frame), ...truckBlockers()] : blockers(frame)) {
+  const near = staticBlockers();
+  for (const b of onFoot ? [...blockers(frame), ...near, ...truckBlockers()] : [...blockers(frame), ...near]) {
     if (b.y1 < y + step || b.y0 > y + h) continue;
     const dx = p.x - b.x;
     const dz = p.z - b.z;

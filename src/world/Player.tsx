@@ -4,7 +4,7 @@ import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { axis, held } from './input';
-import { collide, groundH } from './physics';
+import { collide, groundH, waterDepth } from './physics';
 import { look, player, useWorld } from './state';
 import { SEA_Y } from './terrain';
 import { angleDiff } from './util';
@@ -31,9 +31,9 @@ export function stepPlayer(dt: number, frame: number) {
   player.x += Math.sin(player.yaw) * player.speed * dt;
   player.z += Math.cos(player.yaw) * player.speed * dt;
   collide(player, 0.35, player.y, 1.8, 0.45, frame, true);
-  // no walking into the sea or off the map
+  // no walking into the sea, deep water or off the map
   const g = groundH(player.x, player.z);
-  if (g < SEA_Y + 0.2) {
+  if (g < SEA_Y + 0.2 || waterDepth(player.x, player.z) > 1.0) {
     player.x = ox;
     player.z = oz;
   }

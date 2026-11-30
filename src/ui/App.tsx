@@ -1,13 +1,16 @@
 import { Canvas } from '@react-three/fiber';
 import { Bloom, EffectComposer, N8AO } from '@react-three/postprocessing';
 import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
 import { loaded } from '../zones';
 import { bindWorldKeys } from '../world/input';
-import { ROADS, ZONES, ZONE_LIST, distToZone, type ZoneId } from '../world/map';
+import { BRIDGES, DAMAGE, MAP, ROADS, ZONES, ZONE_LIST, distToZone, type ZoneId } from '../world/map';
+import { COLS, Mat, ROWS, STEP, base, gx, gz, waterAt } from '../world/ground/base';
+import { groundColor } from '../world/GroundTiles';
+import { resetGround } from '../world/ground/save';
 import { MISSIONS, currentStep, startMission, stopMission } from '../world/missions';
 import { FULL, MAX_DPR, setQuality } from '../world/quality';
 import { clearSave, load, look, player, toast, truck, useWorld } from '../world/state';
-import { coastZ } from '../world/terrain';
 import { initWorldAudio } from '../world/sound';
 import { WorldScene, leaveStation } from '../world/World';
 import { groundH } from '../world/physics';
@@ -44,31 +47,104 @@ interface View {
 const sx = (v: View, x: number) => v.w / 2 - (x - v.cx) * v.s;
 const sy = (v: View, z: number) => v.h / 2 - (z - v.cz) * v.s;
 
+/** The valley as a picture, one pixel per 8 m: ground colour with hill shading, the water. Made once. */
+let relief: HTMLCanvasElement | null = null;
+function reliefImage() {
+  if (relief) return relief;
+  const { h, mat } = base();
+  relief = document.createElement('canvas');
+  relief.width = COLS;
+  relief.height = ROWS;
+  const g = relief.getContext('2d')!;
+  const img = g.createImageData(COLS, ROWS);
+  const col = new THREE.Color();
+  for (let j = 0; j < ROWS; j++)
+    for (let i = 0; i < COLS; i++) {
+      const k = j * COLS + i;
+      const x = gx(i);
+      const z = gz(j);
+      const w = waterAt(x, z);
+      if (h[k] < w - 0.05) col.set(w > 0.5 && w < 2 ? '#6d6448' : z < -1500 ? '#2a5d70' : '#5d6a5a');
+      else {
+        groundColor(col, x, z, h[k], mat[k] as Mat);
+        // light from the north-west
+        const dx = h[j * COLS + Math.min(COLS - 1, i + 1)] - h[j * COLS + Math.max(0, i - 1)];
+        const dz = h[Math.min(ROWS - 1, j + 1) * COLS + i] - h[Math.max(0, j - 1) * COLS + i];
+        col.multiplyScalar(Math.max(0.55, Math.min(1.35, 1 + (dx - dz) * 0.06)));
+      }
+      img.data.set([col.r * 255, col.g * 255, col.b * 255, 255], k * 4);
+    }
+  g.putImageData(img, 0, 0);
+  return relief;
+}
+
+const ROAD_COLOR = { asphalt: '#e3dccb', gravel: '#c9b48e', dirt: '#b58a5c' };
+const DAMAGE_ICON = { landslide: '#e06a2c', washout: '#d23c3c', potholes: '#e3b23a', mud: '#9a6a3a' };
+
 function drawMap(g: CanvasRenderingContext2D, v: View, big: boolean) {
-  g.fillStyle = '#5d7a3a';
-  g.fillRect(0, 0, v.w, v.h);
-  // sea
   g.fillStyle = '#2a5d70';
-  g.beginPath();
-  g.moveTo(0, v.h);
-  for (let px = 0; px <= v.w; px += 6) {
-    const x = v.cx - (px - v.w / 2) / v.s;
-    g.lineTo(px, sy(v, coastZ(x)));
-  }
-  g.lineTo(v.w, v.h);
-  g.fill();
-  // plantation
-  g.fillStyle = '#4b6b2c';
-  g.fillRect(sx(v, 840), sy(v, 1460), (840 + 620) * v.s, (1460 - 880) * v.s);
-  // roads
-  g.strokeStyle = '#d9cfb8';
-  g.lineWidth = Math.max(2, 8 * v.s);
+  g.fillRect(0, 0, v.w, v.h);
+  // the relief, mirrored like the rest of the map (x to the left)
+  g.save();
+  g.imageSmoothingEnabled = true;
+  g.setTransform(-STEP * v.s, 0, 0, -STEP * v.s, sx(v, MAP.x0 - STEP / 2), sy(v, MAP.z0 - STEP / 2));
+  g.drawImage(reliefImage(), 0, 0);
+  g.restore();
+  // roads by kind
   g.lineCap = 'round';
   g.lineJoin = 'round';
   for (const r of ROADS) {
+    g.strokeStyle = ROAD_COLOR[r.kind];
+    g.lineWidth = Math.max(r.kind === 'dirt' ? 1.2 : 2, (r.kind === 'asphalt' ? 8 : 6) * v.s);
+    if (r.kind === 'dirt') g.setLineDash([4, 3]);
     g.beginPath();
-    r.forEach(([x, z], i) => (i ? g.lineTo(sx(v, x), sy(v, z)) : g.moveTo(sx(v, x), sy(v, z))));
+    r.pts.forEach(([x, z], i) => (i ? g.lineTo(sx(v, x), sy(v, z)) : g.moveTo(sx(v, x), sy(v, z))));
     g.stroke();
+    g.setLineDash([]);
+  }
+  // bridges: the fallen one crossed out
+  for (const b of BRIDGES) {
+    g.strokeStyle = b.fallen ? '#d23c3c' : '#f4f4f0';
+    g.lineWidth = Math.max(3, 10 * v.s);
+    g.beginPath();
+    g.moveTo(sx(v, b.a[0]), sy(v, b.a[1]));
+    g.lineTo(sx(v, b.b[0]), sy(v, b.b[1]));
+    g.stroke();
+    if (b.fallen) {
+      const mx = sx(v, (b.a[0] + b.b[0]) / 2);
+      const my = sy(v, (b.a[1] + b.b[1]) / 2);
+      g.lineWidth = 2.5;
+      g.beginPath();
+      g.moveTo(mx - 6, my - 6);
+      g.lineTo(mx + 6, my + 6);
+      g.moveTo(mx + 6, my - 6);
+      g.lineTo(mx - 6, my + 6);
+      g.stroke();
+    }
+  }
+  // the flood's damage: work to be done
+  for (const d of DAMAGE) {
+    const px = sx(v, d.x);
+    const py = sy(v, d.z);
+    g.fillStyle = DAMAGE_ICON[d.kind];
+    g.strokeStyle = '#1b1b1b';
+    g.lineWidth = 1.5;
+    g.beginPath();
+    g.moveTo(px, py - 7);
+    g.lineTo(px + 6.5, py + 5);
+    g.lineTo(px - 6.5, py + 5);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    if (big) {
+      g.font = '11px "IBM Plex Sans", sans-serif';
+      g.textAlign = 'left';
+      g.fillStyle = '#fff';
+      g.shadowColor = '#000';
+      g.shadowBlur = 3;
+      g.fillText(d.name, px + 9, py + 4);
+      g.shadowBlur = 0;
+    }
   }
   // zones
   g.font = big ? '600 13px "IBM Plex Sans", sans-serif' : '600 10px "IBM Plex Sans", sans-serif';
@@ -152,7 +228,7 @@ function Minimap() {
 function BigMap() {
   const ref = useRef<HTMLCanvasElement>(null);
   const mode = useWorld((s) => s.mode);
-  const view = useRef<View>({ cx: 120, cz: 560, s: 0.4, w: 900, h: 700 });
+  const view = useRef<View>({ cx: 0, cz: 0, s: 0.2, w: 900, h: 700 });
   useEffect(() => {
     const c = ref.current!;
     const fit = () => {
@@ -160,7 +236,7 @@ function BigMap() {
       c.height = Math.min(innerHeight - 140, 820);
       view.current.w = c.width;
       view.current.h = c.height;
-      view.current.s = Math.min(c.width / 1750, c.height / 1900);
+      view.current.s = Math.min(c.width / 4050, c.height / 4050);
     };
     fit();
     const id = setInterval(() => drawMap(c.getContext('2d')!, view.current, true), 100);
@@ -197,7 +273,7 @@ function BigMap() {
   return (
     <div className="overlay map">
       <div className="maphead">
-        <h2>Peta Kawasan Traknus</h2>
+        <h2>Peta Lembah Sungai Batang</h2>
         <span className="dim">Klik zona untuk pindah ke sana (saat jalan kaki).</span>
         <button onClick={callTruck} disabled={mode !== 'walk'}>
           🚚 Panggil truk ke sini
@@ -308,6 +384,7 @@ function Menu() {
             className="dim-btn"
             onClick={() => {
               clearSave();
+              resetGround();
               location.reload();
             }}
           >
@@ -441,7 +518,7 @@ function Hud() {
 function Intro() {
   const [hasSave] = useState(() => {
     try {
-      return !!localStorage.getItem('traknus-world-save');
+      return !!localStorage.getItem('traknus-world-save-v2');
     } catch {
       return false;
     }
@@ -458,7 +535,8 @@ function Intro() {
       <div className="card wide">
         <h1>Kawasan Traknus</h1>
         <p>
-          Satu kawasan yang menggabungkan semua simulator Traknus. Jalan kaki sebagai operator, naik truk di jalan kawasan, dan naiki alatnya langsung:
+          Lembah Sungai Batang baru dilanda banjir: jembatan jalan raya runtuh, jalan putus tergerus air, longsor menutup jalan, dan desa masih
+          terendam. Jalan kaki sebagai operator, naik truk, dan naiki alat beratnya langsung:
         </p>
         <ul className="zones">
           {ZONE_LIST.map((d) => (

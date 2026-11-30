@@ -45,6 +45,8 @@ export interface DriveIn {
   loaded: boolean;
   pitch: number; // nose up positive, rad
   grip: number; // tyre–road friction (0.8 dry asphalt … 0.45 loose ground)
+  /** extra rolling resistance of soft ground (mud, sand, loose fill), as a share of the weight */
+  soft?: number;
 }
 
 const ratio = (gear: number) => (gear < 0 ? REVERSE : RATIOS[gear - 1]) * FINAL;
@@ -111,7 +113,7 @@ export function stepDrive(d: Drive, inp: DriveIn, dt: number) {
   F = Math.max(-gripMax, Math.min(gripMax, F)) * dir;
   // resistances that only ever oppose motion
   const brake = inp.hand ? 0.55 * m * G : inp.brake * 0.62 * m * G * Math.min(1, inp.grip / 0.6);
-  const roll = 0.0075 * m * G;
+  const roll = (0.0075 + (inp.soft ?? 0)) * m * G;
   const air = 0.5 * 1.2 * 0.85 * 8.2 * d.v * d.v;
   const slope = -m * G * Math.sin(inp.pitch); // nose up pulls back
   let a = (F + slope) / m;

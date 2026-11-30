@@ -40,7 +40,7 @@ export const MISSIONS: Mission[] = [
       {
         zone: 'crane',
         prepare: fromTruck,
-        text: 'Genset sudah di bak. Bawa truk Traknus ke Proyek pabrik dan parkir dalam jangkauan crane.',
+        text: 'Genset sudah di bak. Bawa truk ke Proyek pabrik dan parkir dalam jangkauan crane. Jembatan Batang di jalan raya runtuh: lewat jalan pesisir ke timur dan jembatan lama.',
         done: () => useWorld.getState().mode === 'truck' && inRect(ZONES.crane, truck.x, truck.z, -2) && Math.abs(truck.v) < 0.5,
       },
       {
@@ -65,7 +65,7 @@ export const MISSIONS: Mission[] = [
     id: 'galian',
     title: 'Isi dump truck di lahan galian',
     intro: 'Excavator PC800 memuat dump truck yang antre.',
-    steps: [{ zone: 'excavator', prepare: 'trucks', text: 'Lahan galian: naik excavator dan isi penuh satu dump truck.', done: (s) => Number(s.trucksFilled) > 0 }],
+    steps: [{ zone: 'excavator', prepare: 'trucks', text: 'Tambang pasir & batu: naik excavator dan isi penuh satu dump truck.', done: (s) => Number(s.trucksFilled) > 0 }],
   },
 ];
 

@@ -76,7 +76,7 @@ export function toast(msg: string, ms = 5000) {
 }
 
 // ---- saving: where you are, the truck, the clock, the weather and the mission (the machines restart fresh) ----
-const KEY = 'traknus-world-save';
+const KEY = 'traknus-world-save-v2';
 
 export function save() {
   const s = useWorld.getState();

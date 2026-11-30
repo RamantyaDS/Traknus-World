@@ -13,6 +13,7 @@ import { RainDrops, daylight } from './Sky';
 import { groundH } from './physics';
 import { look, origin, player, save, toast, truck, useWorld } from './state';
 import { Land, hole } from './Land';
+import { DEV, DevBrush } from './DevBrush';
 import { TruckModel, stepTruck, truckAuto, truckShift, truckSolids } from './Truck';
 import { WorldSky } from './Sky';
 import { truckSound } from './sound';
@@ -411,6 +412,7 @@ export function WorldScene() {
         <Impostors />
         <Operator visible={mode === 'walk'} />
         <TruckModel />
+        {DEV && <DevBrush />}
       </group>
       <ZoneScene />
       {mode !== 'drive' && <FollowCam />}
