@@ -13,7 +13,8 @@ import { MAT_OF, TREE_LAYOUT, TREE_TINT, treeParts } from '@excavator/scene/tree
 import { BRIDGES, MAP, ROADS, VILLAGE, ZONES, type Bridge, type RoadKind } from './map';
 import { COLS, Mat, ROWS, STEP, base, baseH, coastZ, gx, gz, noise, roadEdge, waterAt, zoneDist } from './ground/base';
 import { initGround } from './ground/init';
-import { GroundTiles, coarseColors, groundShader, groundTexture, hole } from './GroundTiles';
+import { GroundTiles, coarseColors, coarseTints, hole, occMap } from './GroundTiles';
+import { loadGroundTextures, setWeights, terrainMaterial } from './groundMat';
 
 export { hole };
 import { Grass, groundMaps } from './Grass';
@@ -69,6 +70,9 @@ function Ground() {
         const n = CHUNK + 1;
         const pos = new Float32Array(n * n * 3);
         const col = new Float32Array(n * n * 3);
+        const w0 = new Float32Array(n * n * 4);
+        const w1 = new Float32Array(n * n * 4);
+        const tints = coarseTints();
         const nrm = new Float32Array(n * n * 3);
         for (let b = 0; b < n; b++)
           for (let a = 0; a < n; a++) {
@@ -77,7 +81,10 @@ function Ground() {
             const k = j * COLS + i;
             const o = (b * n + a) * 3;
             pos.set([gx(i), h[k], gz(j)], o);
-            col.set(cols.subarray(k * 3, k * 3 + 3), o);
+            col.set(tints.subarray(k * 3, k * 3 + 3), o);
+            // under the road ribbons: their laterite bed (the ribbon draws the road itself)
+            const gm = mats[k] as Mat;
+            setWeights(w0, w1, b * n + a, gm === Mat.Asphalt || gm === Mat.Gravel ? Mat.Dirt : gm);
             // normal from the neighbours in the grid (the same across chunk borders)
             const hl = h[j * COLS + Math.max(0, i - 1)];
             const hr = h[j * COLS + Math.min(COLS - 1, i + 1)];
@@ -99,14 +106,13 @@ function Ground() {
         g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
         g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
         g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        g.setAttribute('aW0', new THREE.BufferAttribute(w0, 4));
+        g.setAttribute('aW1', new THREE.BufferAttribute(w1, 4));
         g.setIndex(idx);
         g.computeBoundingSphere();
         chunks.push(g);
       }
-    const tex = groundTexture();
-    tex.repeat.set(1 / 9, 1 / 9);
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: tex, roughness: 0.95, polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 });
-    groundShader(m, { hole: true, tiles: true, worldUv: 9 });
+    const m = terrainMaterial({ hole: true, tiles: true, occ: occMap, offset: 2 });
     return { chunks, mat: m };
   }, []);
   return (
@@ -119,55 +125,6 @@ function Ground() {
 }
 
 // ---- roads ----
-
-function roadTexture(kind: RoadKind) {
-  return canvasTexture(128, 256, (c) => {
-    if (kind === 'asphalt') {
-      c.fillStyle = '#4a4b4d';
-      c.fillRect(0, 0, 128, 256);
-      for (let i = 0; i < 3000; i++) {
-        const v = 55 + Math.random() * 40;
-        c.fillStyle = `rgb(${v},${v},${v + 2})`;
-        c.fillRect(Math.random() * 128, Math.random() * 256, 1.5, 1.5);
-      }
-      c.fillStyle = '#d9d6c8';
-      c.fillRect(5, 0, 3, 256);
-      c.fillRect(120, 0, 3, 256);
-      c.fillStyle = '#e8c21c';
-      c.fillRect(62, 0, 4, 140);
-    } else if (kind === 'gravel') {
-      c.fillStyle = '#9c9384';
-      c.fillRect(0, 0, 128, 256);
-      for (let i = 0; i < 5000; i++) {
-        const v = 110 + Math.random() * 90;
-        c.fillStyle = `rgb(${v},${v - 6},${v - 16})`;
-        c.fillRect(Math.random() * 128, Math.random() * 256, 1 + Math.random() * 2, 1 + Math.random() * 2);
-      }
-      // two worn wheel tracks
-      c.fillStyle = 'rgba(70,64,56,0.18)';
-      c.fillRect(22, 0, 22, 256);
-      c.fillRect(84, 0, 22, 256);
-    } else {
-      c.fillStyle = '#93623d';
-      c.fillRect(0, 0, 128, 256);
-      for (let i = 0; i < 2500; i++) {
-        const v = Math.random() * 40;
-        c.fillStyle = `rgba(${120 + v},${78 + v},${48 + v},0.6)`;
-        c.beginPath();
-        c.arc(Math.random() * 128, Math.random() * 256, 1 + Math.random() * 3, 0, Math.PI * 2);
-        c.fill();
-      }
-      c.fillStyle = 'rgba(60,40,25,0.25)';
-      c.fillRect(24, 0, 20, 256);
-      c.fillRect(84, 0, 20, 256);
-      // grass down the middle and along the edges
-      c.fillStyle = 'rgba(90,120,50,0.55)';
-      c.fillRect(54, 0, 20, 256);
-      c.fillRect(0, 0, 8, 256);
-      c.fillRect(120, 0, 8, 256);
-    }
-  });
-}
 
 /** Is this point on a bridge's span (the road there is the bridge's deck, not a ribbon on the ground)? */
 const onBridge = (x: number, z: number) =>
@@ -233,16 +190,23 @@ function Roads() {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
       g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      // the road's surface: one material all along, the photo as it is
+      const nv = pos.length / 3;
+      const w0 = new Float32Array(nv * 4);
+      const w1 = new Float32Array(nv * 4);
+      const mat = kind === 'asphalt' ? Mat.Asphalt : kind === 'gravel' ? Mat.Gravel : Mat.Dirt;
+      for (let i = 0; i < nv; i++) setWeights(w0, w1, i, mat);
+      g.setAttribute('aW0', new THREE.BufferAttribute(w0, 4));
+      g.setAttribute('aW1', new THREE.BufferAttribute(w1, 4));
+      g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(nv * 3).fill(kind === 'dirt' ? 0.92 : 1), 3));
       g.setIndex(idx);
       g.computeVertexNormals();
       // a ribbon whose vertices are added left-right faces down where it is wound the other way: make it face up
       const nr = g.attributes.normal;
       for (let i = 0; i < nr.count; i++) if (nr.getY(i) < 0) nr.setXYZ(i, -nr.getX(i), -nr.getY(i), -nr.getZ(i));
       g.computeBoundingSphere();
-      const tex = roadTexture(kind);
-      tex.wrapS = THREE.ClampToEdgeWrapping;
-      const m = new THREE.MeshStandardMaterial({ map: tex, roughness: kind === 'asphalt' ? 0.85 : 0.95, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      groundShader(m, { hole: true, tiles: true });
+      const m = terrainMaterial({ hole: true, tiles: true, occ: occMap, marks: kind === 'asphalt', offset: -2 });
+      m.side = THREE.DoubleSide;
       out.push({ geo: g, mat: m });
     }
     return out;
@@ -560,7 +524,10 @@ function Trees() {
 }
 
 export function Land() {
-  useMemo(() => initGround(), []);
+  useMemo(() => {
+    initGround();
+    loadGroundTextures();
+  }, []);
   return (
     <>
       <Ground />

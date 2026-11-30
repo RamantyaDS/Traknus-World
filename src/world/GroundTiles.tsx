@@ -9,10 +9,9 @@ import { MAP } from './map';
 import { COLS, Mat, ROWS, STEP, base, baseMatFine, gx, gz, noise, roadEdge, zoneDist } from './ground/base';
 import { CELL, TCOLS, TILE, TN, TROWS, TV, allTiles, occ, occupancy, relax, tileKey, vh, type Tile } from './ground/edits';
 import { origin } from './state';
-import { canvasTexture } from './util';
+import { hole, setWeights, terrainMaterial } from './groundMat';
 
-/** Local rect of the mounted zone (render coordinates = the zone's own), where the world's ground is not drawn. */
-export const hole = { value: new THREE.Vector4(1e7, 1e7, 1e7, 1e7) };
+export { hole };
 
 /** Ground colour of each surface material. */
 export const MAT_COLOR: Record<Mat, THREE.Color> = {
@@ -68,48 +67,45 @@ export function coarseColors() {
   return coarse;
 }
 
-/** The coarse ground's colour at a point, blended between grid points like the coarse mesh does. */
-function coarseAt(out: THREE.Color, x: number, z: number) {
+let tints: Float32Array | null = null;
+/** The coarse ground's tint at every grid point: its colour relative to its material's own (1 = the photo as is). */
+export function coarseTints() {
+  if (tints) return tints;
   const cc = coarseColors();
+  const { mat } = base();
+  tints = new Float32Array(cc.length);
+  for (let k = 0; k < mat.length; k++) {
+    const m = MAT_COLOR[mat[k] as Mat];
+    tints[k * 3] = tintOf(cc[k * 3], m.r);
+    tints[k * 3 + 1] = tintOf(cc[k * 3 + 1], m.g);
+    tints[k * 3 + 2] = tintOf(cc[k * 3 + 2], m.b);
+  }
+  return tints;
+}
+const tintOf = (v: number, base: number) => Math.max(0.55, Math.min(1.5, v / Math.max(0.02, base)));
+
+/** The coarse ground at a point, blended between grid points like its mesh: tint and material weights. */
+function coarseAt(x: number, z: number, tint: Float32Array, w0: Float32Array, w1: Float32Array, o: number) {
+  const tt = coarseTints();
+  const { mat } = base();
   const u = Math.max(0, Math.min(COLS - 1.0001, (x - MAP.x0) / STEP));
   const w = Math.max(0, Math.min(ROWS - 1.0001, (z - MAP.z0) / STEP));
   const i = Math.floor(u);
   const j = Math.floor(w);
   const fx = u - i;
   const fz = w - j;
-  const k = (j * COLS + i) * 3;
-  const k1 = k + COLS * 3;
-  const mix = (o: number) => (cc[k + o] * (1 - fx) + cc[k + 3 + o] * fx) * (1 - fz) + (cc[k1 + o] * (1 - fx) + cc[k1 + 3 + o] * fx) * fz;
-  return out.setRGB(mix(0), mix(1), mix(2));
-}
-
-/** The ground's detail texture: short grass and soil, blade strokes over a mottled base, near-neutral. */
-let groundTex: THREE.Texture | null = null;
-export function groundTexture() {
-  if (groundTex) return groundTex;
-  groundTex = canvasTexture(512, 512, (g) => {
-    g.fillStyle = '#bdbdb4';
-    g.fillRect(0, 0, 512, 512);
-    for (let i = 0; i < 700; i++) {
-      const v = 150 + Math.random() * 70;
-      g.fillStyle = `rgba(${v},${v - 4},${v - 18},0.35)`;
-      g.beginPath();
-      g.arc(Math.random() * 512, Math.random() * 512, 4 + Math.random() * 14, 0, Math.PI * 2);
-      g.fill();
-    }
-    for (let i = 0; i < 26000; i++) {
-      const x = Math.random() * 512;
-      const y = Math.random() * 512;
-      const v = 140 + Math.random() * 115;
-      g.strokeStyle = `rgb(${v - 6},${v},${v - 30})`;
-      g.lineWidth = 0.8 + Math.random() * 1.2;
-      g.beginPath();
-      g.moveTo(x, y);
-      g.lineTo(x + (Math.random() - 0.5) * 3, y - 2 - Math.random() * 5);
-      g.stroke();
-    }
-  });
-  return groundTex;
+  const ks = [j * COLS + i, j * COLS + i + 1, (j + 1) * COLS + i, (j + 1) * COLS + i + 1];
+  const ws = [(1 - fx) * (1 - fz), fx * (1 - fz), (1 - fx) * fz, fx * fz];
+  tint.fill(0, o * 3, o * 3 + 3);
+  w0.fill(0, o * 4, o * 4 + 4);
+  w1.fill(0, o * 4, o * 4 + 4);
+  for (let q = 0; q < 4; q++) {
+    const k = ks[q];
+    for (let ch = 0; ch < 3; ch++) tint[o * 3 + ch] += tt[k * 3 + ch] * ws[q];
+    const m = mat[k] === Mat.Asphalt || mat[k] === Mat.Gravel ? Mat.Dirt : mat[k];
+    if (m < 4) w0[o * 4 + m] += ws[q];
+    else w1[o * 4 + m - 4] += ws[q];
+  }
 }
 
 /** One texel per tile: 255 where a detail tile is drawn. */
@@ -119,42 +115,6 @@ export const occMap = (() => {
   t.needsUpdate = true;
   return t;
 })();
-const OCC_MIN = new THREE.Vector2(MAP.x0, MAP.z0);
-const OCC_SIZE = new THREE.Vector2(TCOLS * TILE, TROWS * TILE);
-
-/**
- * Teach a ground-like material its tricks: world-space texture coordinates (`worldUv` metres per repeat, with a
- * large-scale tint so the tiling never shows), a gap where the mounted zone draws its own ground (`hole`) and a gap
- * where a detail tile is (`tiles`). The geometry must be in world coordinates.
- */
-export function groundShader(m: THREE.Material, o: { hole?: boolean; tiles?: boolean; worldUv?: number }) {
-  m.onBeforeCompile = (s) => {
-    s.uniforms.uHole = hole;
-    s.uniforms.uOcc = { value: occMap };
-    s.uniforms.uOccMin = { value: OCC_MIN };
-    s.uniforms.uOccSize = { value: OCC_SIZE };
-    s.vertexShader = s.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWxz;\nvarying vec2 vWorld;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWxz = (modelMatrix * vec4(transformed, 1.0)).xz;\nvWorld = position.xz;');
-    let main = 'void main() {\n';
-    if (o.hole) main += 'if (vWxz.x > uHole.x && vWxz.x < uHole.z && vWxz.y > uHole.y && vWxz.y < uHole.w) discard;\n';
-    // a gap where a tile is, except along a tile's edge to open ground (the two overlap there, so no crack shows)
-    if (o.tiles)
-      main += `#define OCC(o) texture2D(uOcc, (vWorld + o - uOccMin) / uOccSize).r
-if (OCC(vec2(0.0)) > 0.5 && OCC(vec2(0.6, 0.0)) > 0.5 && OCC(vec2(-0.6, 0.0)) > 0.5 && OCC(vec2(0.0, 0.6)) > 0.5 && OCC(vec2(0.0, -0.6)) > 0.5) discard;
-`;
-    s.fragmentShader = s.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWxz;\nvarying vec2 vWorld;\nuniform vec4 uHole;\nuniform sampler2D uOcc;\nuniform vec2 uOccMin;\nuniform vec2 uOccSize;')
-      .replace('void main() {', main);
-    if (o.worldUv)
-      s.fragmentShader = s.fragmentShader.replace(
-        '#include <map_fragment>',
-        `diffuseColor *= texture2D(map, vWorld / ${o.worldUv.toFixed(1)});\ndiffuseColor.rgb *= 0.78 + 0.44 * texture2D(map, vWorld / 207.0).g;`,
-      );
-  };
-  m.customProgramCacheKey = () => `ground-${o.hole ? 1 : 0}${o.tiles ? 1 : 0}${o.worldUv ?? 0}`;
-}
-
 const NEAR = 260; // full detail within this distance of the camera
 
 /** A tile's mesh at a level of detail (every `step`-th vertex). */
@@ -163,6 +123,8 @@ function buildTile(t: Tile, step: number, geo: THREE.BufferGeometry | null) {
   const pos = new Float32Array(n * n * 3);
   const nrm = new Float32Array(n * n * 3);
   const col = new Float32Array(n * n * 3);
+  const w0 = new Float32Array(n * n * 4);
+  const w1 = new Float32Array(n * n * 4);
   const gi0 = Math.round((t.x0 - MAP.x0) / CELL);
   const gj0 = Math.round((t.z0 - MAP.z0) / CELL);
   const H = (i: number, j: number) => (i >= 0 && i <= TN && j >= 0 && j <= TN ? t.base[j * TV + i] + t.dh[j * TV + i] : vh(gi0 + i, gj0 + j));
@@ -186,20 +148,24 @@ function buildTile(t: Tile, step: number, geo: THREE.BufferGeometry | null) {
       nrm[o + 1] = (2 * step * CELL) / l;
       nrm[o + 2] = nz / l;
       const m = t.mat[k] as Mat;
+      const vi3 = b * n + a;
       // untouched natural ground looks exactly like the coarse ground around the tile; roads and worked ground sharp
-      if ((m === Mat.Grass || m === Mat.Mud || m === Mat.Sand || m === Mat.Rock) && m === baseMatFine(x, z) && Math.abs(t.dh[k]) < 0.01) coarseAt(c, x, z);
+      if (m !== Mat.Asphalt && m !== Mat.Gravel && m === baseMatFine(x, z) && Math.abs(t.dh[k]) < 0.01) coarseAt(x, z, col, w0, w1, vi3);
       else {
+        setWeights(w0, w1, vi3, m);
         groundColor(c, x, z, h, m);
-        // loose fill is lighter and duller, rolled ground smoother; wet soil darker (mud is dark anyway)
+        const mc = MAT_COLOR[m];
+        // loose fill is lighter, rolled ground darker and smoother; wet soil darker (mud is dark anyway)
+        let f = 1;
         const comp = t.comp[k] / 255;
-        if (m === Mat.Loose || m === Mat.Dirt) c.multiplyScalar(1.06 - 0.12 * comp);
-        if (m !== Mat.Mud) c.multiplyScalar(1 - 0.38 * (t.wet[k] / 255));
+        if (m === Mat.Loose || m === Mat.Dirt) f *= 1.06 - 0.14 * comp;
+        if (m !== Mat.Mud) f *= 1 - 0.38 * (t.wet[k] / 255);
         // a fresh rut in mud shows wetter
-        if (m === Mat.Mud && t.dh[k] < -0.01) c.multiplyScalar(Math.max(0.75, 1 + t.dh[k] * 2.5));
+        if (m === Mat.Mud && t.dh[k] < -0.01) f *= Math.max(0.72, 1 + t.dh[k] * 2.5);
+        col[vi3 * 3] = tintOf(c.r, mc.r) * f;
+        col[vi3 * 3 + 1] = tintOf(c.g, mc.g) * f;
+        col[vi3 * 3 + 2] = tintOf(c.b, mc.b) * f;
       }
-      col[o] = c.r;
-      col[o + 1] = c.g;
-      col[o + 2] = c.b;
     }
   const g = geo ?? new THREE.BufferGeometry();
   if (!geo || (g.attributes.position as THREE.BufferAttribute).count !== n * n) {
@@ -213,11 +179,15 @@ function buildTile(t: Tile, step: number, geo: THREE.BufferGeometry | null) {
     g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('aW0', new THREE.BufferAttribute(w0, 4));
+    g.setAttribute('aW1', new THREE.BufferAttribute(w1, 4));
   } else {
     (g.attributes.position as THREE.BufferAttribute).set(pos);
     (g.attributes.normal as THREE.BufferAttribute).set(nrm);
     (g.attributes.color as THREE.BufferAttribute).set(col);
-    for (const a of ['position', 'normal', 'color']) g.attributes[a].needsUpdate = true;
+    (g.attributes.aW0 as THREE.BufferAttribute).set(w0);
+    (g.attributes.aW1 as THREE.BufferAttribute).set(w1);
+    for (const a of ['position', 'normal', 'color', 'aW0', 'aW1']) g.attributes[a].needsUpdate = true;
   }
   g.computeBoundingSphere();
   return g;
@@ -234,9 +204,7 @@ export function GroundTiles() {
   const group = useRef<THREE.Group>(null);
   const drawn = useMemo(() => new Map<number, Drawn>(), []);
   const mat = useMemo(() => {
-    const m = new THREE.MeshStandardMaterial({ vertexColors: true, map: groundTexture(), roughness: 0.95 });
-    groundShader(m, { hole: true, worldUv: 9 });
-    return m;
+    return terrainMaterial({ hole: true });
   }, []);
   const seen = useRef(-1);
   useFrame(() => {

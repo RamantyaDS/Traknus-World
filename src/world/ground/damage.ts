@@ -60,7 +60,7 @@ function potholes(d: Damage) {
     const pz = d.z + a * k - c * s;
     const rad = 0.6 + r() * 0.9;
     const deep = 0.12 + r() * 0.18;
-    shapeTo(px, pz, rad, (_x, _z, w, h) => ({ y: h - deep * Math.min(1, w * 2.2), mat: w > 0.15 ? Mat.Dirt : undefined, wet: w > 0.5 ? 200 : 60 }));
+    shapeTo(px, pz, rad, (_x, _z, w, h) => ({ y: h - deep * Math.min(1, w * 2.2), mat: w > 0.15 ? Mat.Loose : undefined, wet: w > 0.5 ? 200 : 60 }));
   }
 }
 
