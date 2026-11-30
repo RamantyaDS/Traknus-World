@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { SPAWN, TRUCK_SPAWN, type ZoneId } from './map';
 
-export type Mode = 'walk' | 'drive' | 'truck';
+export type Mode = 'walk' | 'drive' | 'truck' | 'loader';
 
 /** The operator on foot, in world coordinates. */
 export const player = { x: SPAWN.x, y: 0, z: SPAWN.z, yaw: SPAWN.yaw, vy: 0, speed: 0, phase: 0, grounded: true };

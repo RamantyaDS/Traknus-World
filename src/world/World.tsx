@@ -17,6 +17,8 @@ import { DEV, DevBrush } from './DevBrush';
 import { TruckModel, stepTruck, truckAuto, truckShift, truckSolids } from './Truck';
 import { WorldSky } from './Sky';
 import { truckSound } from './sound';
+import { loader, saveLoader, stepLoaderWorld } from './loader/world';
+import { LoaderModel } from './loader/Model';
 
 const PREFETCH = 260; // fetch a zone's code this close to its footprint
 const LOAD = 140; // set it up (out of sight, shaders compiling) this close
@@ -95,6 +97,32 @@ function enterTruck() {
   look.yaw = truck.yaw;
 }
 
+function enterLoader() {
+  useWorld.getState().set({ mode: 'loader', prompt: '' });
+  look.dist = 20;
+  look.pitch = 0.32;
+  look.yaw = loader.yaw + loader.artic / 2;
+  toast('WA600: W gas · S rem/mundur · A D setir · ↑ ↓ angkat/turunkan bucket · ← → tarik/tuang bucket · Spasi rem parkir · E turun', 9000);
+}
+
+function leaveLoader() {
+  if (Math.abs(loader.v) > 1) {
+    toast('Hentikan WA600 dulu sebelum turun.');
+    return;
+  }
+  loader.v = 0;
+  // down the stairway behind the left front wheel
+  const s = Math.sin(loader.yaw);
+  const c = Math.cos(loader.yaw);
+  player.x = loader.x + c * 2.8 + s * 0.6;
+  player.z = loader.z - s * 2.8 + c * 0.6;
+  player.yaw = loader.yaw + Math.PI / 2;
+  player.y = groundH(player.x, player.z);
+  look.yaw = player.yaw;
+  look.dist = 5.5;
+  useWorld.getState().set({ mode: 'walk' });
+}
+
 function leaveTruck() {
   if (Math.abs(truck.v) > 1.5) {
     toast('Hentikan truk dulu sebelum turun.');
@@ -116,6 +144,7 @@ function leaveTruck() {
 function nearest(): { label: string; act: () => void } | null {
   const s = useWorld.getState();
   if (Math.hypot(player.x - truck.x, player.z - truck.z) < 4.6) return { label: truck.cargo ? 'Naik truk (genset di bak)' : 'Naik truk', act: enterTruck };
+  if (Math.hypot(player.x - loader.x, player.z - loader.z) < 5.5) return { label: 'Naik wheel loader Komatsu WA600', act: enterLoader };
   if (!s.zone) return null;
   const m = loaded[s.zone];
   const d = ZONES[s.zone];
@@ -139,6 +168,7 @@ function Controller() {
       const s = useWorld.getState();
       if (s.map || s.menu) return;
       if (s.mode === 'truck') leaveTruck();
+      else if (s.mode === 'loader') leaveLoader();
       else if (s.mode === 'walk') nearest()?.act();
     });
     // the truck's gearbox: R up, F down (manual), T automatic / manual
@@ -151,6 +181,7 @@ function Controller() {
       if (s.map || s.menu || s.missions) s.set({ map: false, menu: false, missions: false });
       else if (s.mode === 'drive') leaveStation();
       else if (s.mode === 'truck') leaveTruck();
+      else if (s.mode === 'loader') leaveLoader();
     });
     onKey('m', () => {
       const s = useWorld.getState();
@@ -167,6 +198,7 @@ function Controller() {
     const frozen = s.map || s.menu || !s.started;
     if (s.mode === 'walk' && !frozen) stepPlayer(dt, frame);
     stepTruck(dt, frame, s.mode === 'truck' && !frozen);
+    stepLoaderWorld(dt, frame, s.mode === 'loader' && !frozen);
     truckSolids(s.zone ? loaded[s.zone] : null, s.zone);
     // someone on foot in a zone is solid for its machines too (a forklift that hits them fails its job)
     const zm = s.zone ? loaded[s.zone] : null;
@@ -178,6 +210,10 @@ function Controller() {
       player.x = truck.x;
       player.z = truck.z;
       player.y = truck.y;
+    } else if (s.mode === 'loader') {
+      player.x = loader.x;
+      player.z = loader.z;
+      player.y = loader.y;
     } else if (s.mode === 'drive') {
       const st = stationOf();
       const m = st && loaded[st.zone];
@@ -187,7 +223,8 @@ function Controller() {
         player.z = p[1] + ZONES[st.zone].z;
       }
     }
-    truckSound(s.mode === 'truck', Math.hypot(camera.position.x - truck.x + origin.x, camera.position.y - truck.y - 1.5, camera.position.z - truck.z + origin.z));
+    if (s.mode === 'loader') truckSound(true, Math.hypot(camera.position.x - loader.x + origin.x, camera.position.y - loader.y - 2, camera.position.z - loader.z + origin.z), loader);
+    else truckSound(s.mode === 'truck', Math.hypot(camera.position.x - truck.x + origin.x, camera.position.y - truck.y - 1.5, camera.position.z - truck.z + origin.z));
 
     // zones: keep the current one while near, otherwise load the nearest within reach
     if (!switching && s.mode !== 'drive') {
@@ -288,7 +325,10 @@ function Controller() {
     tickMissions(dt);
     if (performance.now() - lastSave > 5000) {
       lastSave = performance.now();
-      if (s.started) save();
+      if (s.started) {
+        save();
+        saveLoader();
+      }
     }
   }, -1);
   return null;
@@ -317,7 +357,8 @@ function FollowCam() {
       tmp.current.dragAt = performance.now();
     };
     const wheel = (e: WheelEvent) => {
-      const [a, b] = useWorld.getState().mode === 'truck' ? [8, 40] : [2.2, 14];
+      const md = useWorld.getState().mode;
+      const [a, b] = md === 'truck' ? [8, 40] : md === 'loader' ? [9, 50] : [2.2, 14];
       look.dist = Math.max(a, Math.min(b, look.dist * (1 + Math.sign(e.deltaY) * 0.1)));
     };
     el.addEventListener('pointerdown', dn);
@@ -334,8 +375,15 @@ function FollowCam() {
   useFrame((_, raw) => {
     const dt = Math.min(raw, 0.05);
     const c = tmp.current;
-    const inTruck = mode === 'truck';
-    if (inTruck) {
+    const inTruck = mode === 'truck' || mode === 'loader';
+    if (mode === 'loader') {
+      c.t.set(loader.x, loader.y + 3.2, loader.z);
+      const heading = loader.yaw + loader.artic / 2;
+      if (performance.now() - c.dragAt > 2500 && Math.abs(loader.v) > 0.8) {
+        const d = Math.atan2(Math.sin(heading - look.yaw), Math.cos(heading - look.yaw));
+        look.yaw += d * Math.min(1, dt * 1.2);
+      }
+    } else if (inTruck) {
       c.t.set(truck.x, truck.y + 2.6, truck.z);
       // swing back behind the truck a moment after the mouse lets go
       if (performance.now() - c.dragAt > 2500 && Math.abs(truck.v) > 1) {
@@ -412,6 +460,7 @@ export function WorldScene() {
         <Impostors />
         <Operator visible={mode === 'walk'} />
         <TruckModel />
+        <LoaderModel l={loader} />
         {DEV && <DevBrush />}
       </group>
       <ZoneScene />

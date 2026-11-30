@@ -11,6 +11,10 @@ import { resetGround } from '../world/ground/save';
 import { MISSIONS, currentStep, startMission, stopMission } from '../world/missions';
 import { FULL, MAX_DPR, setQuality } from '../world/quality';
 import { clearSave, load, look, player, toast, truck, useWorld } from '../world/state';
+import { clearLoader, loadLoader, loader } from '../world/loader/world';
+import { capacity, loadKg } from '../world/loader/sim';
+import { SWELL, WA600 } from '../world/loader/spec';
+import { bucketGeometry } from '../world/loader/sim';
 import { initWorldAudio } from '../world/sound';
 import { WorldScene, leaveStation } from '../world/World';
 import { groundH } from '../world/physics';
@@ -202,6 +206,7 @@ function drawMap(g: CanvasRenderingContext2D, v: View, big: boolean) {
   };
   // a world yaw (forward = (sin, cos)) on the mirrored map is a screen rotation of −yaw
   arrow(truck.x, truck.z, -truck.yaw, '#f4f4f0', big ? 8 : 6);
+  arrow(loader.x, loader.z, -(loader.yaw + loader.artic / 2), '#f2bd10', big ? 9 : 7);
   arrow(player.x, player.z, -player.yaw, '#ff7a1a', big ? 9 : 7);
 }
 
@@ -384,6 +389,7 @@ function Menu() {
             className="dim-btn"
             onClick={() => {
               clearSave();
+              clearLoader();
               resetGround();
               location.reload();
             }}
@@ -447,6 +453,44 @@ function Speedo() {
   );
 }
 
+/** The WA600's dashboard: speed, direction and gear, engine speed, the bucket's height and what is in it. */
+function LoaderDash() {
+  useWorld((s) => s.tick);
+  const l = loader;
+  const rpm = l.rpm;
+  const full = l.load / capacity();
+  const g = bucketGeometry(l.boom, l.tilt);
+  return (
+    <div className="speedo">
+      <div className="speedo-row">
+        <div>
+          <b>{Math.round(Math.abs(l.v) * 3.6)}</b> km/jam
+        </div>
+        <div className="gear" title="Arah dan gigi (otomatis, kick-down saat menggali)">
+          <small>{l.dir > 0 ? 'F' : 'R'}</small>
+          {l.gear}
+        </div>
+      </div>
+      <div className="tacho" title="Putaran mesin">
+        <i style={{ width: `${Math.min(100, (rpm / 2100) * 100)}%` }} className={rpm > 1900 ? 'hi' : ''} />
+        <span>{Math.round(rpm / 10) * 10} rpm</span>
+      </div>
+      <div className="tacho" title="Isi bucket">
+        <i style={{ width: `${Math.min(100, full * 100)}%` }} className={full > 0.98 ? 'hi' : 'eco'} />
+        <span>
+          bucket {(l.load * SWELL).toFixed(1)} / {WA600.bucket.heaped} m³ · {(loadKg(l) / 1000).toFixed(1)} t
+        </span>
+      </div>
+      <span className="dim">
+        pin bucket {g.hinge.y.toFixed(1)} m · sudut {Math.round((l.tilt * 180) / Math.PI)}° · artikulasi {Math.round((l.artic * 180) / Math.PI)}°
+        {l.dig > 0.05 ? ' · menggali' : ''}
+      </span>
+      {(l.msg || l.tip > 0.85) && <span className="warn">{l.msg || 'Hampir terguling!'}</span>}
+      <span className="dim small">W gas · S rem (tahan saat berhenti: mundur) · A D setir · ↑ ↓ boom · ← tarik bucket · → tuang · Spasi rem parkir · E turun</span>
+    </div>
+  );
+}
+
 function Toast() {
   const t = useWorld((s) => s.toast);
   const until = useWorld((s) => s.toastUntil);
@@ -501,6 +545,7 @@ function Hud() {
         </>
       )}
       {mode === 'truck' && <Speedo />}
+      {mode === 'loader' && <LoaderDash />}
       {prompt && mode === 'walk' && (
         <div className="prompt">
           <kbd>E</kbd> {prompt}
@@ -524,8 +569,13 @@ function Intro() {
     }
   });
   const go = (cont: boolean) => {
-    if (cont) load();
-    else clearSave();
+    if (cont) {
+      load();
+      loadLoader();
+    } else {
+      clearSave();
+      clearLoader();
+    }
     initWorldAudio();
     look.yaw = player.yaw;
     useWorld.getState().set({ started: true });

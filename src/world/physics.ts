@@ -1,6 +1,11 @@
 // Ground height and walls for the operator and the truck, in world coordinates.
 import { loaded } from '../zones';
 import type { Blocker } from '../zones/types';
+
+export type { Blocker };
+
+/** Machines of the world that others run into (the WA600): each gives its solid boxes, by name. */
+export const movers: { name: string; boxes: () => Blocker[] }[] = [];
 import { BRIDGES, ZONES, ZONE_LIST, inRect } from './map';
 import { useWorld } from './state';
 import { houses, plants } from './Land';
@@ -145,10 +150,13 @@ function collideTrunks(p: { x: number; z: number }, r: number) {
  * trunks and, for someone on foot (`onFoot`), the truck. Boxes lower than `step` above the feet are stepped over.
  * Returns true when it touched something.
  */
-export function collide(p: { x: number; z: number }, r: number, y: number, h: number, step: number, frame: number, onFoot = false) {
+export function collide(p: { x: number; z: number }, r: number, y: number, h: number, step: number, frame: number, onFoot = false, self = '') {
   let hit = collideTrunks(p, r);
   const near = staticBlockers();
-  for (const b of onFoot ? [...blockers(frame), ...near, ...truckBlockers()] : [...blockers(frame), ...near]) {
+  const others = movers.filter((m) => m.name !== self).flatMap((m) => m.boxes());
+  // the truck is solid for everyone but itself (the truck calls this with onFoot false and no name)
+  const withTruck = onFoot || self !== '';
+  for (const b of withTruck ? [...blockers(frame), ...near, ...others, ...truckBlockers()] : [...blockers(frame), ...near, ...others]) {
     if (b.y1 < y + step || b.y0 > y + h) continue;
     const dx = p.x - b.x;
     const dz = p.z - b.z;

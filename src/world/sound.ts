@@ -123,7 +123,15 @@ let wasDriving = false;
 let dipUntil = 0;
 
 /** Called every frame: the diesel follows the engine speed and load, dips at each shift, quieter farther away. */
-export function truckSound(driving: boolean, distance: number) {
+/** What drives the engine sound: the truck, or the WA600 when someone is in it. */
+export interface EngineSource {
+  rpm: number;
+  gas: number;
+  shifts: number;
+  horn?: boolean;
+}
+
+export function truckSound(driving: boolean, distance: number, src: EngineSource = truck) {
   if (!ctx || !N) return;
   const t = ctx.currentTime;
   const k = (p: AudioParam, v: number, tc = 0.05) => p.setTargetAtTime(v, t, tc);
@@ -133,15 +141,15 @@ export function truckSound(driving: boolean, distance: number) {
     oneShot(driving ? N.start : N.stop, 0.35 * near, 0.85);
     wasDriving = driving;
   }
-  if (truck.shifts !== lastShifts) {
-    if (driving && truck.shifts > lastShifts) {
+  if (src.shifts !== lastShifts) {
+    if (driving && src.shifts > lastShifts) {
       airHiss(0.035 * near);
       dipUntil = t + 0.28;
     }
-    lastShifts = truck.shifts;
+    lastShifts = src.shifts;
   }
-  const rpm = Math.max(550, truck.rpm || 600);
-  const gas = driving ? truck.gas : 0;
+  const rpm = Math.max(550, src.rpm || 600);
+  const gas = driving ? src.gas : 0;
   // the recordings pitched down a little: an 11-litre six turns slower and sounds deeper than the sims' engines
   const x = Math.max(0, Math.min(1, (rpm - 900) / 600));
   k(N.idle.s.playbackRate, (rpm / 810) * 0.8, 0.04);
@@ -154,5 +162,5 @@ export function truckSound(driving: boolean, distance: number) {
   k(N.bus.gain, driving ? 0.55 * near : 0, driving ? 0.15 : 0.6);
   k(N.turbo.o.frequency, 1800 + 2600 * Math.min(1, rpm / 2100) * (0.5 + 0.5 * gas), 0.4);
   k(N.turbo.g.gain, driving ? near * 0.006 * gas * x * dip : 0, 0.3);
-  k(N.horn.gain, truck.horn ? 0.09 : 0, 0.03);
+  k(N.horn.gain, src.horn ? 0.09 : 0, 0.03);
 }
