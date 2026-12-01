@@ -1,5 +1,5 @@
 import { Canvas } from '@react-three/fiber';
-import { Bloom, EffectComposer, N8AO } from '@react-three/postprocessing';
+import { Bloom, EffectComposer, N8AO, SMAA } from '@react-three/postprocessing';
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { loaded } from '../zones';
@@ -620,12 +620,14 @@ export function App() {
   useEffect(() => bindWorldKeys(), []);
   return (
     <>
-      <Canvas shadows dpr={[1, MAX_DPR]} camera={{ position: [10, 8, 80], fov: 55, near: 0.15, far: 3200 }} gl={{ antialias: true, alpha: false }}>
+      <Canvas shadows dpr={[1, MAX_DPR]} camera={{ position: [10, 8, 80], fov: 55, near: 0.15, far: 3200 }} gl={{ antialias: !FULL, alpha: false }}>
         <WorldScene />
         {FULL ? (
-          <EffectComposer>
+          <EffectComposer multisampling={0}>
+            {/* SMAA smooths the edges: the composer's default 8× multisampling looked the same but held an integrated GPU to ~17 fps */}
             <N8AO aoRadius={1.2} intensity={2} distanceFalloff={0.6} halfRes quality="performance" aoSamples={10} denoiseSamples={4} />
             <Bloom mipmapBlur luminanceThreshold={1.15} intensity={0.35} />
+            <SMAA />
           </EffectComposer>
         ) : (
           <></>
